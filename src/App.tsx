@@ -13,6 +13,7 @@ import {
   RiAddLine, RiArrowDownSLine, RiArrowLeftSLine, RiArrowRightSLine, RiCalendarLine,
   RiFileTextLine, RiMenuLine, RiMoreLine, RiSunLine,
 } from "react-icons/ri";
+import { writeQueue } from "./queue";
 import { Doc, loadAll, newId, openAttachment, remove, save, toDataUrl } from "./store";
 import "./App.css";
 
@@ -58,7 +59,12 @@ const openTasks = (blocks: any[]): any[] =>
   blocks.flatMap((b) => (b.type === "checkListItem" && !b.props.checked ? [b] : openTasks(b.children ?? [])));
 const blankDay = (id: string): Doc => ({ id, kind: "day", title: "", blocks: [], updated: 0 });
 const gone = new Set<string>(); // deleted this session: never save them again
-let queue: Promise<unknown> = Promise.resolve(); // writes run one after another, so an older one never lands last
+const queue = writeQueue<Doc>(
+  async (doc) => (gone.has(doc.id) ? undefined : save(doc)),
+  (doc, e) => alert(`Couldn't save "${doc.title || doc.id}": ${e}`),
+);
+for (const leaving of ["pagehide", "blur"]) window.addEventListener(leaving, queue.flush);
+document.addEventListener("visibilitychange", queue.flush);
 
 const winOpen = window.open.bind(window);
 window.open = ((url?: string | URL, ...rest: any[]) =>
@@ -82,11 +88,10 @@ export default function App() {
   const put = (doc: Doc) => {
     if (gone.has(doc.id)) return Promise.resolve();
     setDocs((p) => ({ ...p, [doc.id]: doc }));
-    const done = queue.then(() => (gone.has(doc.id) ? undefined : save(doc)));
-    queue = done.catch((e) => alert(`Couldn't save "${doc.title || doc.id}": ${e}`));
-    return done;
+    return queue.put(doc);
   };
   const open = (id: string, block?: string) => {
+    queue.flush();
     setRoute({ id, block });
     setDrawer(false);
   };
@@ -100,7 +105,7 @@ export default function App() {
     for (let i = 0; i < ids.length; i++) for (const d of Object.values(docs)) if (d.parent === ids[i]) ids.push(d.id);
     ids.forEach((k) => gone.add(k));
     setDocs((p) => Object.fromEntries(Object.entries(p!).filter(([k]) => !gone.has(k))));
-    queue = queue.then(() => Promise.all(ids.map(remove))).catch((e) => alert(`Couldn't delete: ${e}`));
+    queue.run(() => Promise.all(ids.map(remove)), (e) => alert(`Couldn't delete: ${e}`));
     open(today());
   };
 
@@ -180,7 +185,7 @@ function Page({ doc, focus, ctx, menu }: { doc: Doc; focus?: string; ctx: any; m
 
   const persist = (patch: Partial<Doc>) => {
     latest.current = { ...latest.current, ...patch, updated: Date.now() };
-    put(latest.current); // every change is written right away
+    put(latest.current); // every change is written, see queue.ts for when
   };
   const countTasks = () => setTaskCount(openTasks(editor.document).length);
 
