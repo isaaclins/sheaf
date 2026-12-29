@@ -19,12 +19,22 @@ const native = "__TAURI_INTERNALS__" in window;
 const opts = { baseDir: BaseDirectory.Document };
 const DIR = "Sheaf";
 
+export const unreadable = new Set<string>(); // notes whose file is damaged: never write over them
+
 export async function loadAll(): Promise<Doc[]> {
   if (!native) return (await idb.values()) as Doc[];
   await mkdir(DIR, { ...opts, recursive: true });
   const files = (await readDir(DIR, opts)).filter((f) => f.name.endsWith(".json"));
   const docs = await Promise.all(
-    files.map((f) => readTextFile(`${DIR}/${f.name}`, opts).then(JSON.parse).catch(() => null)), // skip broken files
+    files.map(async (f) => {
+      try {
+        const doc = JSON.parse(await readTextFile(`${DIR}/${f.name}`, opts));
+        if (doc?.id && Array.isArray(doc.blocks)) return doc;
+      } catch {
+        // reported below
+      }
+      unreadable.add(f.name.slice(0, -".json".length));
+    }),
   );
   return docs.filter(Boolean);
 }

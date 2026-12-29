@@ -14,7 +14,7 @@ import {
   RiFileTextLine, RiMenuLine, RiMoreLine, RiSunLine,
 } from "react-icons/ri";
 import { writeQueue } from "./queue";
-import { Doc, loadAll, newId, openAttachment, remove, save, toDataUrl } from "./store";
+import { Doc, loadAll, newId, openAttachment, remove, save, toDataUrl, unreadable } from "./store";
 import "./App.css";
 
 // ---------- dates ----------
@@ -87,6 +87,11 @@ export default function App() {
 
   const put = (doc: Doc) => {
     if (gone.has(doc.id)) return Promise.resolve();
+    if (unreadable.has(doc.id)) {
+      const why = `Couldn't save "${doc.id}": Sheaf can't read its file and won't overwrite it.`;
+      alert(why);
+      return Promise.reject(new Error(why));
+    }
     setDocs((p) => ({ ...p, [doc.id]: doc }));
     return queue.put(doc);
   };
@@ -342,10 +347,17 @@ function Page({ doc, focus, ctx, menu }: { doc: Doc; focus?: string; ctx: any; m
             Move {taskCount} open {taskCount === 1 ? "task" : "tasks"} to {target === today() ? "today" : "tomorrow"}
           </button>
         )}
-        <BlockNoteView editor={editor} slashMenu={false} onChange={() => { persist({ blocks: editor.document }); countTasks(); }}>
-          <SuggestionMenuController triggerCharacter="/" getItems={slashItems} />
-          <SuggestionMenuController triggerCharacter="@" getItems={atItems} />
-        </BlockNoteView>
+        {unreadable.has(doc.id) ? (
+          <p className="notice" role="alert">
+            Sheaf can't read this day's file, Documents/Sheaf/{doc.id}.json. The file is left untouched. Restore an older
+            version or move it away, then start Sheaf again.
+          </p>
+        ) : (
+          <BlockNoteView editor={editor} slashMenu={false} onChange={() => { persist({ blocks: editor.document }); countTasks(); }}>
+            <SuggestionMenuController triggerCharacter="/" getItems={slashItems} />
+            <SuggestionMenuController triggerCharacter="@" getItems={atItems} />
+          </BlockNoteView>
+        )}
         {backlinks.length > 0 && (
           <section className="backlinks">
             <h2>Mentioned in</h2>
