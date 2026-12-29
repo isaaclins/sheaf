@@ -3,17 +3,21 @@
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-const disk = { root: "" };
+const disk = { root: "", backwards: false };
 // Each test loads the app anew with its own folder, so a late write of one test can't reach the next.
 const tauriFs = (root: string) => async () => {
   const fs = await import("node:fs/promises");
   const at = (p: string) => `${root}/${p}`;
   return {
     mkdir: (p: string) => fs.mkdir(at(p), { recursive: true }),
-    readDir: async (p: string) => (await fs.readdir(at(p))).map((name) => ({ name })),
+    readDir: async (p: string) => {
+      const names = (await fs.readdir(at(p))).sort();
+      return (disk.backwards ? names.reverse() : names).map((name) => ({ name }));
+    },
     readTextFile: (p: string) => fs.readFile(at(p), "utf8"),
     writeTextFile: (p: string, s: string) => fs.writeFile(at(p), s),
     writeFile: (p: string, b: Uint8Array) => fs.writeFile(at(p), b),
@@ -37,7 +41,7 @@ let root: Root;
 const start = async () => {
   const { default: App } = await import("../src/App");
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  root.render(<App />);
+  root.render(<StrictMode><App /></StrictMode>); // like main.tsx: in development it loads the folder twice
   await vi.waitFor(() => expect(document.querySelector(".ProseMirror, .notice")).toBeTruthy(), 10_000);
 };
 const type = (text: string) => (document.querySelector(".ProseMirror") as any)?.editor.commands.insertContent(text);
@@ -48,6 +52,7 @@ beforeEach(() => {
   window.matchMedia ??= (() => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as any;
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as any;
   window.alert = vi.fn();
+  disk.backwards = false;
   disk.root = mkdtempSync(join(tmpdir(), "sheaf-test-"));
   mkdirSync(join(disk.root, "Sheaf"));
   vi.doMock("@tauri-apps/plugin-fs", tauriFs(disk.root));
@@ -129,4 +134,48 @@ test("in the browser a note with an unknown block is reported and survives typin
   await pause(200);
   expect(document.querySelector(".notice")?.textContent).toContain("can't read this note");
   expect(JSON.stringify([...notes])).toBe(before);
+});
+
+describe.each([false, true])("a conflicted copy next to a note, folder read backwards: %s", (backwards) => {
+  const copy = () => file(`${day(0)} (conflicted copy).json`);
+  beforeEach(() => {
+    disk.backwards = backwards;
+    writeFileSync(copy(), note(day(0), "Call Anna"));
+  });
+
+  test("the note stays the note, the copy is shown, and an edit keeps both", async () => {
+    writeFileSync(file(`${day(0)}.json`), note(day(0), "Buy bread"));
+    await start();
+    await vi.waitFor(() => {
+      type("typed");
+      expect(readFileSync(file(`${day(0)}.json`), "utf8")).toContain("typed");
+    }, { timeout: 10_000, interval: 100 });
+    expect(readFileSync(file(`${day(0)}.json`), "utf8")).toContain("Buy bread");
+    expect(readFileSync(copy(), "utf8")).toBe(note(day(0), "Call Anna"));
+    expect(document.querySelectorAll(".notice")).toHaveLength(1);
+    const notice = document.querySelector(".notice")!.textContent;
+    expect(notice).toContain(`${day(0)} (conflicted copy).json`);
+    expect(notice).toContain("Call Anna");
+  });
+
+  test("a readable copy doesn't open up a damaged note", async () => {
+    const cut = note(day(0), "Buy bread").slice(0, -20);
+    writeFileSync(file(`${day(0)}.json`), cut);
+    await start();
+    expect(document.querySelector(".ProseMirror")).toBeNull();
+    expect(document.body.textContent).toContain("can't read this day's file");
+    expect(document.body.textContent).toContain("Call Anna");
+    expect(readFileSync(file(`${day(0)}.json`), "utf8")).toBe(cut);
+  });
+
+  test("with only the copy left, its text is still there", async () => {
+    await start();
+    expect(document.querySelector(".ProseMirror")!.textContent).toContain("Call Anna");
+  });
+});
+
+test("a file with another day's id inside belongs to the day in its name", async () => {
+  writeFileSync(file(`${day(0)}.json`), note(day(-1), "Buy bread"));
+  await start();
+  expect(document.querySelector(".ProseMirror")!.textContent).toContain("Buy bread");
 });

@@ -20,6 +20,7 @@ const opts = { baseDir: BaseDirectory.Document };
 const DIR = "Sheaf";
 
 export const unreadable = new Set<string>(); // notes the app can't open: never write over them
+export const copies = new Map<string, { name: string; doc: Doc }[]>(); // other versions a sync tool left next to a note
 
 const isDoc = (d: any): d is Doc =>
   typeof d?.id === "string" && ["day", "doc", "template"].includes(d.kind) && typeof d.title === "string" && Array.isArray(d.blocks);
@@ -41,13 +42,30 @@ export async function loadAll(check: (blocks: any[]) => void): Promise<Doc[]> {
   if (!native) return (await idb.entries<string, unknown>()).flatMap(([id, doc]) => readable(id, doc));
   await mkdir(DIR, { ...opts, recursive: true });
   const files = (await readDir(DIR, opts)).filter((f) => f.name.endsWith(".json"));
-  const docs = await Promise.all(
+  const docs = new Map<string, Doc>();
+  const others: { name: string; id: string; doc: Doc }[] = [];
+  await Promise.all(
     files.map(async ({ name }) => {
-      const doc = await readTextFile(`${DIR}/${name}`, opts).then(JSON.parse).catch(() => null);
-      return readable(name.slice(0, -".json".length), doc);
+      const id = name.slice(0, -".json".length);
+      const json = await readTextFile(`${DIR}/${name}`, opts).then(JSON.parse).catch(() => null);
+      for (const doc of readable(id, json)) {
+        if (doc.id === id) docs.set(id, doc);
+        else others.push({ name, id, doc });
+      }
     }),
   );
-  return docs.flat();
+  // A note is the file named after it, because that is the one save() writes. Any other file with its id is a copy.
+  others.sort((a, b) => a.name.localeCompare(b.name));
+  for (const { id, doc } of others) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(id)) docs.set(id, { ...doc, id, kind: "day" }); // a day's file saved under another day's name
+  }
+  copies.clear();
+  for (const { name, id, doc } of others) {
+    if (docs.has(id)) continue;
+    if (docs.has(doc.id) || unreadable.has(doc.id)) copies.set(doc.id, [...(copies.get(doc.id) ?? []), { name, doc }]);
+    else docs.set(doc.id, doc); // only the copy is left
+  }
+  return [...docs.values()];
 }
 
 export async function save(doc: Doc) {

@@ -14,7 +14,7 @@ import {
   RiFileTextLine, RiMenuLine, RiMoreLine, RiSunLine,
 } from "react-icons/ri";
 import { writeQueue } from "./queue";
-import { Doc, loadAll, native, newId, openAttachment, remove, save, toDataUrl, unreadable } from "./store";
+import { copies, Doc, loadAll, native, newId, openAttachment, remove, save, toDataUrl, unreadable } from "./store";
 import "./App.css";
 
 // ---------- dates ----------
@@ -373,6 +373,15 @@ function Page({ doc, focus, ctx, menu }: { doc: Doc; focus?: string; ctx: any; m
             Move {taskCount} open {taskCount === 1 ? "task" : "tasks"} to {target === today() ? "today" : "tomorrow"}
           </button>
         )}
+        {copies.get(doc.id)?.map((c) => (
+          <details key={c.name} className="notice">
+            <summary>There is another version of this note, probably from a sync conflict: {c.name}</summary>
+            {walk(c.doc.blocks).map((b, i) => (
+              <p key={i}>{b.type === "checkListItem" && (b.props?.checked ? "☑ " : "☐ ")}{text(b)}</p>
+            ))}
+            <small>Sheaf doesn't change that file. Copy what you need into this note, then delete the file from Documents/Sheaf.</small>
+          </details>
+        ))}
         {unreadable.has(doc.id) ? (
           <p className="notice" role="alert">
             {native
