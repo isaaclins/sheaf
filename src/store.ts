@@ -21,12 +21,11 @@ const DIR = "Sheaf";
 
 export const unreadable = new Set<string>(); // notes whose file is damaged: never write over them
 
-const isBlock = (b: any): boolean =>
-  typeof b?.type === "string" && (!Array.isArray(b.content) || b.content.every((i: any) => i && typeof i === "object")) && (b.children ?? []).every(isBlock);
 const isDoc = (d: any): d is Doc =>
-  typeof d?.id === "string" && ["day", "doc", "template"].includes(d.kind) && typeof d.title === "string" && d.blocks.every(isBlock);
+  typeof d?.id === "string" && ["day", "doc", "template"].includes(d.kind) && typeof d.title === "string" && Array.isArray(d.blocks);
 
-export async function loadAll(): Promise<Doc[]> {
+// `check` reads through a note's blocks the way the app does and throws where it can't.
+export async function loadAll(check: (blocks: any[]) => void): Promise<Doc[]> {
   if (!native) return (await idb.values()) as Doc[];
   await mkdir(DIR, { ...opts, recursive: true });
   const files = (await readDir(DIR, opts)).filter((f) => f.name.endsWith(".json"));
@@ -34,7 +33,10 @@ export async function loadAll(): Promise<Doc[]> {
     files.map(async (f) => {
       try {
         const doc = JSON.parse(await readTextFile(`${DIR}/${f.name}`, opts));
-        if (isDoc(doc)) return doc;
+        if (isDoc(doc)) {
+          check(doc.blocks);
+          return doc;
+        }
       } catch {
         // reported below
       }

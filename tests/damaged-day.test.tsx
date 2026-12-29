@@ -9,7 +9,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 const disk = vi.hoisted(() => ({ root: "" }));
 vi.mock("@tauri-apps/plugin-fs", async () => {
   const fs = await import("node:fs/promises");
-  const at = (p: string) => `${disk.root}/${p}`;
+  const { root } = disk; // each test loads the app anew, so a late write of one test can't reach the folder of the next
+  const at = (p: string) => `${root}/${p}`;
   return {
     mkdir: (p: string) => fs.mkdir(at(p), { recursive: true }),
     readDir: async (p: string) => (await fs.readdir(at(p))).map((name) => ({ name })),
@@ -50,7 +51,9 @@ beforeEach(() => {
   disk.root = mkdtempSync(join(tmpdir(), "sheaf-test-"));
   mkdirSync(join(disk.root, "Sheaf"));
 });
-afterEach(() => {
+afterEach(async () => {
+  window.dispatchEvent(new Event("pagehide")); // write what still waits
+  await pause(50);
   root.unmount();
   document.body.innerHTML = "";
   rmSync(disk.root, { recursive: true, force: true });
@@ -97,8 +100,12 @@ test("moving open tasks to a day with a cut-off file leaves that file and the ta
   expect(window.alert).toHaveBeenCalledOnce();
 });
 
-test("a broken block in another day's file doesn't take today down", async () => {
-  const broken = JSON.stringify({ id: day(-1), kind: "day", title: "", blocks: [{ type: "paragraph", content: [], children: [null] }], updated: 1 });
+test.each(Object.entries({
+  "an empty child block": { type: "paragraph", content: [], children: [null] },
+  "a link without its target": { type: "paragraph", content: [{ type: "ref" }] },
+  "a table row without cells": { type: "table", content: { type: "tableContent", rows: [{}] } },
+}))("%s in another day's file doesn't take today down", async (_, block) => {
+  const broken = JSON.stringify({ id: day(-1), kind: "day", title: "", blocks: [block], updated: 1 });
   writeFileSync(file(`${day(-1)}.json`), broken);
   writeFileSync(file(`${day(0)}.json`), note(day(0), "Buy bread"));
   await start();

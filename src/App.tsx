@@ -54,6 +54,11 @@ const inline = (b: any): any[] =>
     : (b.content?.rows ?? []).flatMap((r: any) => r.cells.flatMap((c: any) => (Array.isArray(c) ? c : c.content ?? [])));
 const text = (b: any) =>
   inline(b).map((i) => i.text ?? (i.type === "ref" ? label(i.props.id, i.props.label) : i.content?.map((c: any) => c.text).join("") ?? "")).join("");
+const checkBlocks = (blocks: any[]) =>
+  walk(blocks).forEach((b) => {
+    if (typeof b.type !== "string") throw new Error("a block without a type");
+    text(b);
+  });
 const stripIds = (blocks: any[]): any[] => blocks.map(({ id, children, ...b }) => ({ ...b, children: stripIds(children ?? []) }));
 const openTasks = (blocks: any[]): any[] =>
   blocks.flatMap((b) => (b.type === "checkListItem" && !b.props.checked ? [b] : openTasks(b.children ?? [])));
@@ -77,7 +82,7 @@ export default function App() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    loadAll()
+    loadAll(checkBlocks)
       .then((list) => setDocs(Object.fromEntries(list.map((d) => [d.id, d]))))
       .catch((e) => setError(String(e)));
   }, []);
