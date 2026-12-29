@@ -6,10 +6,10 @@ import { join } from "node:path";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-const disk = vi.hoisted(() => ({ root: "" }));
-vi.mock("@tauri-apps/plugin-fs", async () => {
+const disk = { root: "" };
+// Each test loads the app anew with its own folder, so a late write of one test can't reach the next.
+const tauriFs = (root: string) => async () => {
   const fs = await import("node:fs/promises");
-  const { root } = disk; // each test loads the app anew, so a late write of one test can't reach the folder of the next
   const at = (p: string) => `${root}/${p}`;
   return {
     mkdir: (p: string) => fs.mkdir(at(p), { recursive: true }),
@@ -20,7 +20,7 @@ vi.mock("@tauri-apps/plugin-fs", async () => {
     rename: (a: string, b: string) => fs.rename(at(a), at(b)),
     remove: (p: string) => fs.rm(at(p)),
   };
-});
+};
 
 const pause = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -50,6 +50,7 @@ beforeEach(() => {
   window.alert = vi.fn();
   disk.root = mkdtempSync(join(tmpdir(), "sheaf-test-"));
   mkdirSync(join(disk.root, "Sheaf"));
+  vi.doMock("@tauri-apps/plugin-fs", tauriFs(disk.root));
 });
 afterEach(async () => {
   window.dispatchEvent(new Event("pagehide")); // write what still waits
