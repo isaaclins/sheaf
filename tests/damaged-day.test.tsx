@@ -70,6 +70,7 @@ const damaged = {
   "an empty file": "",
   "JSON that is no note": "null",
   "a note with parts missing": JSON.stringify({ id: day(0), blocks: [] }),
+  "a note with a broken block": JSON.stringify({ id: day(0), kind: "day", title: "", blocks: [null], updated: 1 }),
 };
 test.each(Object.entries(damaged))("%s is reported and survives typing", async (_, content) => {
   writeFileSync(file(`${day(0)}.json`), content);
@@ -94,4 +95,15 @@ test("moving open tasks to a day with a cut-off file leaves that file and the ta
   expect(readFileSync(file(`${day(1)}.json`), "utf8")).toBe(cut);
   expect(readFileSync(file(`${day(0)}.json`), "utf8")).toContain("Buy bread");
   expect(window.alert).toHaveBeenCalledOnce();
+});
+
+test("a broken block in another day's file doesn't take today down", async () => {
+  const broken = JSON.stringify({ id: day(-1), kind: "day", title: "", blocks: [{ type: "paragraph", content: [], children: [null] }], updated: 1 });
+  writeFileSync(file(`${day(-1)}.json`), broken);
+  writeFileSync(file(`${day(0)}.json`), note(day(0), "Buy bread"));
+  await start();
+  expect(document.querySelector(".ProseMirror")?.textContent).toContain("Buy bread");
+  document.querySelector<HTMLButtonElement>("[aria-label='Previous day']")!.click();
+  await vi.waitFor(() => expect(document.querySelector(".notice")).toBeTruthy());
+  expect(readFileSync(file(`${day(-1)}.json`), "utf8")).toBe(broken);
 });
