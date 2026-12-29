@@ -37,14 +37,9 @@ const start = async () => {
   const { default: App } = await import("../src/App");
   root = createRoot(document.body.appendChild(document.createElement("div")));
   root.render(<App />);
-  await vi.waitFor(() => expect(document.querySelector("h1")).toBeTruthy());
-  await pause(100);
+  await vi.waitFor(() => expect(document.querySelector(".ProseMirror, .notice")).toBeTruthy(), 10_000);
 };
-const type = async (text: string) => {
-  const editor = (document.querySelector(".ProseMirror") as any)?.editor;
-  editor?.commands.insertContent(text);
-  await pause(600);
-};
+const type = (text: string) => (document.querySelector(".ProseMirror") as any)?.editor.commands.insertContent(text);
 
 beforeEach(() => {
   vi.resetModules();
@@ -64,27 +59,38 @@ afterEach(() => {
 test("typing in a healthy day is saved", async () => {
   writeFileSync(file(`${day(0)}.json`), note(day(0), "Buy bread"));
   await start();
-  await type("typed");
-  expect(readFileSync(file(`${day(0)}.json`), "utf8")).toContain("typed");
+  await vi.waitFor(() => {
+    type("typed"); // again until the editor is ready for it
+    expect(readFileSync(file(`${day(0)}.json`), "utf8")).toContain("typed");
+  }, { timeout: 10_000, interval: 100 });
 });
 
-test("a cut-off day file is reported and survives typing", async () => {
-  const cut = note(day(0), "Buy bread and call Anna").slice(0, -20);
-  writeFileSync(file(`${day(0)}.json`), cut);
+const damaged = {
+  "a cut-off file": note(day(0), "Buy bread and call Anna").slice(0, -20),
+  "an empty file": "",
+  "JSON that is no note": "null",
+  "a note with parts missing": JSON.stringify({ id: day(0), blocks: [] }),
+};
+test.each(Object.entries(damaged))("%s is reported and survives typing", async (_, content) => {
+  writeFileSync(file(`${day(0)}.json`), content);
   await start();
-  await type("typed");
-  expect(readFileSync(file(`${day(0)}.json`), "utf8")).toBe(cut);
-  expect(document.body.textContent).toContain("can't read this day's file");
+  for (let i = 0; i < 5; i++) {
+    type("typed");
+    await pause(100); // time for a wrong write to land
+  }
+  expect(readFileSync(file(`${day(0)}.json`), "utf8")).toBe(content);
+  expect(document.querySelector(".notice")?.textContent).toContain("can't read this day's file");
+  expect(document.querySelector(".ProseMirror")).toBeNull(); // nothing to type into
 });
 
 test("moving open tasks to a day with a cut-off file leaves that file and the tasks alone", async () => {
   const cut = note(day(1), "Dentist").slice(0, -20);
-  const today = note(day(0), "Buy bread", "checkListItem");
-  writeFileSync(file(`${day(0)}.json`), today);
+  writeFileSync(file(`${day(0)}.json`), note(day(0), "Buy bread", "checkListItem"));
   writeFileSync(file(`${day(1)}.json`), cut);
   await start();
-  document.querySelector<HTMLButtonElement>(".roll")!.click();
-  await pause(600);
+  const move = await vi.waitFor(() => document.querySelector<HTMLButtonElement>(".roll") ?? expect.fail("no button yet"), 10_000);
+  move.click();
+  await pause(500);
   expect(readFileSync(file(`${day(1)}.json`), "utf8")).toBe(cut);
   expect(readFileSync(file(`${day(0)}.json`), "utf8")).toContain("Buy bread");
   expect(window.alert).toHaveBeenCalledOnce();

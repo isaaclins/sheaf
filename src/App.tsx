@@ -342,7 +342,7 @@ function Page({ doc, focus, ctx, menu }: { doc: Doc; focus?: string; ctx: any; m
             </>
           )}
         </header>
-        {doc.kind === "day" && taskCount > 0 && (
+        {doc.kind === "day" && taskCount > 0 && !unreadable.has(doc.id) && (
           <button className="chip roll" onClick={rollover}>
             Move {taskCount} open {taskCount === 1 ? "task" : "tasks"} to {target === today() ? "today" : "tomorrow"}
           </button>
