@@ -15,35 +15,39 @@ export type Doc = {
   updated: number;
 };
 
-const native = "__TAURI_INTERNALS__" in window;
+export const native = "__TAURI_INTERNALS__" in window;
 const opts = { baseDir: BaseDirectory.Document };
 const DIR = "Sheaf";
 
-export const unreadable = new Set<string>(); // notes whose file is damaged: never write over them
+export const unreadable = new Set<string>(); // notes the app can't open: never write over them
 
 const isDoc = (d: any): d is Doc =>
   typeof d?.id === "string" && ["day", "doc", "template"].includes(d.kind) && typeof d.title === "string" && Array.isArray(d.blocks);
 
-// `check` reads through a note's blocks the way the app does and throws where it can't.
+// `check` takes a note's blocks the way the app does and throws where it can't.
 export async function loadAll(check: (blocks: any[]) => void): Promise<Doc[]> {
-  if (!native) return (await idb.values()) as Doc[];
+  const readable = (id: string, doc: unknown): Doc[] => {
+    try {
+      if (isDoc(doc)) {
+        check(doc.blocks);
+        return [doc];
+      }
+    } catch {
+      // reported below
+    }
+    unreadable.add(id);
+    return [];
+  };
+  if (!native) return (await idb.entries<string, unknown>()).flatMap(([id, doc]) => readable(id, doc));
   await mkdir(DIR, { ...opts, recursive: true });
   const files = (await readDir(DIR, opts)).filter((f) => f.name.endsWith(".json"));
   const docs = await Promise.all(
-    files.map(async (f) => {
-      try {
-        const doc = JSON.parse(await readTextFile(`${DIR}/${f.name}`, opts));
-        if (isDoc(doc)) {
-          check(doc.blocks);
-          return doc;
-        }
-      } catch {
-        // reported below
-      }
-      unreadable.add(f.name.slice(0, -".json".length));
+    files.map(async ({ name }) => {
+      const doc = await readTextFile(`${DIR}/${name}`, opts).then(JSON.parse).catch(() => null);
+      return readable(name.slice(0, -".json".length), doc);
     }),
   );
-  return docs.filter((d) => d !== undefined);
+  return docs.flat();
 }
 
 export async function save(doc: Doc) {

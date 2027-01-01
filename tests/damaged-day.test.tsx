@@ -104,6 +104,9 @@ test("moving open tasks to a day with a cut-off file leaves that file and the ta
 test.each(Object.entries({
   "an empty child block": { type: "paragraph", content: [], children: [null] },
   "a link without its target": { type: "paragraph", content: [{ type: "ref" }] },
+  "a link with a text but no target": { type: "paragraph", content: [{ type: "ref", text: "" }] },
+  "a block type the editor doesn't know": { type: "hologram", content: [] },
+  "a heading the editor takes but can't draw": { type: "heading", props: { level: {} }, content: [] },
   "a table row without cells": { type: "table", content: { type: "tableContent", rows: [{}] } },
 }))("%s in another day's file doesn't take today down", async (_, block) => {
   const broken = JSON.stringify({ id: day(-1), kind: "day", title: "", blocks: [block], updated: 1 });
@@ -114,4 +117,16 @@ test.each(Object.entries({
   document.querySelector<HTMLButtonElement>("[aria-label='Previous day']")!.click();
   await vi.waitFor(() => expect(document.querySelector(".notice")).toBeTruthy());
   expect(readFileSync(file(`${day(-1)}.json`), "utf8")).toBe(broken);
+});
+
+test("in the browser a note with an unknown block is reported and survives typing", async () => {
+  delete (window as any).__TAURI_INTERNALS__;
+  const notes = new Map([[day(0), { id: day(0), kind: "day", title: "", blocks: [{ type: "hologram" }], updated: 1 }]]);
+  const before = JSON.stringify([...notes]);
+  vi.doMock("idb-keyval", () => ({ entries: async () => [...notes], set: async (id: string, d: any) => notes.set(id, d) }));
+  await start();
+  type("typed");
+  await pause(200);
+  expect(document.querySelector(".notice")?.textContent).toContain("can't read this note");
+  expect(JSON.stringify([...notes])).toBe(before);
 });

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { BlockNoteSchema, defaultInlineContentSpecs, filterSuggestionItems } from "@blocknote/core";
+import { Component, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { BlockNoteEditor, BlockNoteSchema, blockToNode, defaultInlineContentSpecs, filterSuggestionItems } from "@blocknote/core";
 import { SuggestionMenu } from "@blocknote/core/extensions";
 import {
   createReactInlineContentSpec,
@@ -14,7 +14,7 @@ import {
   RiFileTextLine, RiMenuLine, RiMoreLine, RiSunLine,
 } from "react-icons/ri";
 import { writeQueue } from "./queue";
-import { Doc, loadAll, newId, openAttachment, remove, save, toDataUrl, unreadable } from "./store";
+import { Doc, loadAll, native, newId, openAttachment, remove, save, toDataUrl, unreadable } from "./store";
 import "./App.css";
 
 // ---------- dates ----------
@@ -54,11 +54,18 @@ const inline = (b: any): any[] =>
     : (b.content?.rows ?? []).flatMap((r: any) => r.cells.flatMap((c: any) => (Array.isArray(c) ? c : c.content ?? [])));
 const text = (b: any) =>
   inline(b).map((i) => i.text ?? (i.type === "ref" ? label(i.props.id, i.props.label) : i.content?.map((c: any) => c.text).join("") ?? "")).join("");
-const checkBlocks = (blocks: any[]) =>
+const refs = (b: any) => inline(b).filter((i) => i.type === "ref").map((i) => i.props.id);
+const reader = BlockNoteEditor.create({ schema });
+// Takes a note's blocks the way the editor and the backlinks do, and throws where one of them would.
+const checkBlocks = (blocks: any[]) => {
+  const { nodes } = reader.pmSchema;
+  if (blocks.length) nodes.blockGroup.createChecked(null, blocks.map((b) => blockToNode(b, reader.pmSchema))).check();
   walk(blocks).forEach((b) => {
     if (typeof b.type !== "string") throw new Error("a block without a type");
+    refs(b);
     text(b);
   });
+};
 const stripIds = (blocks: any[]): any[] => blocks.map(({ id, children, ...b }) => ({ ...b, children: stripIds(children ?? []) }));
 const openTasks = (blocks: any[]): any[] =>
   blocks.flatMap((b) => (b.type === "checkListItem" && !b.props.checked ? [b] : openTasks(b.children ?? [])));
@@ -93,7 +100,7 @@ export default function App() {
   const put = (doc: Doc) => {
     if (gone.has(doc.id)) return Promise.resolve();
     if (unreadable.has(doc.id)) {
-      const why = `Couldn't save "${doc.id}": Sheaf can't read its file and won't overwrite it.`;
+      const why = `Couldn't save "${doc.id}": Sheaf can't read that note and won't overwrite it.`;
       alert(why);
       return Promise.reject(new Error(why));
     }
@@ -146,7 +153,11 @@ export default function App() {
       </aside>
       {drawer && <div className="scrim" onClick={() => setDrawer(false)} />}
       <main className="main">
-        {doc ? <Page key={doc.id} doc={doc} focus={route.block} ctx={ctx} menu={() => setDrawer(true)} /> : null}
+        {doc ? (
+          <Guard key={doc.id} id={doc.id}>
+            <Page doc={doc} focus={route.block} ctx={ctx} menu={() => setDrawer(true)} />
+          </Guard>
+        ) : null}
       </main>
     </div>
   );
@@ -178,6 +189,16 @@ function Tree({ docs, current, open, parent, depth = 0 }: any) {
         </div>
       );
     });
+}
+
+// If a note breaks the page while it is drawn, its page comes back with the notice in the editor's place.
+class Guard extends Component<{ id: string; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError = () => ({ failed: true });
+  render() {
+    if (this.state.failed) unreadable.add(this.props.id);
+    return this.props.children;
+  }
 }
 
 function Page({ doc, focus, ctx, menu }: { doc: Doc; focus?: string; ctx: any; menu: () => void }) {
@@ -231,7 +252,7 @@ function Page({ doc, focus, ctx, menu }: { doc: Doc; focus?: string; ctx: any; m
         d.id === doc.id
           ? []
           : walk(d.blocks)
-              .filter((b) => inline(b).some((i) => i.type === "ref" && i.props.id === doc.id))
+              .filter((b) => refs(b).includes(doc.id))
               .map((b) => ({ doc: d, block: b.id, text: text(b) })),
       ),
     [docs, doc.id],
@@ -336,7 +357,7 @@ function Page({ doc, focus, ctx, menu }: { doc: Doc; focus?: string; ctx: any; m
               )}
               {doc.kind === "template" && <div className="crumb">Template</div>}
               <input
-                className="title" placeholder="Untitled" value={title} autoFocus={!title}
+                className="title" placeholder="Untitled" value={title} autoFocus={!title} readOnly={unreadable.has(doc.id)}
                 onChange={(e) => {
                   setTitle(e.target.value);
                   titles.set(doc.id, e.target.value);
@@ -354,8 +375,9 @@ function Page({ doc, focus, ctx, menu }: { doc: Doc; focus?: string; ctx: any; m
         )}
         {unreadable.has(doc.id) ? (
           <p className="notice" role="alert">
-            Sheaf can't read this day's file, Documents/Sheaf/{doc.id}.json. The file is left untouched. Restore an older
-            version or move it away, then start Sheaf again.
+            {native
+              ? `Sheaf can't read this ${doc.kind === "day" ? "day" : "note"}'s file, Documents/Sheaf/${doc.id}.json. The file is left untouched. Restore an older version or move it away, then start Sheaf again.`
+              : "Sheaf can't read this note. It is left untouched. A newer version of Sheaf may be able to open it."}
           </p>
         ) : (
           <BlockNoteView editor={editor} slashMenu={false} onChange={() => { persist({ blocks: editor.document }); countTasks(); }}>
